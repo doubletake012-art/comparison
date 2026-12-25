@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Presyo ko vs presyo nila</title>
+<meta name="claude:search" content="A price comparison tool. Paste a seller's item list and your own price list to see each item's price, the difference and the totals.">
+<style>
+:root{color-scheme:light;--bg:#eef2f7;--card:#fff;--ink:#14213d;--mute:#5b6577;--line:#cdd5e1;--mine:#1d4ed8;--good:#0f7a4a;--bad:#c02636;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1626;--card:#19233a;--ink:#e8edf7;--mute:#9aa6bd;--line:#334061;--mine:#7ea2ff;--good:#4fd69a;--bad:#ff7b87}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1626;--card:#19233a;--ink:#e8edf7;--mute:#9aa6bd;--line:#334061;--mine:#7ea2ff;--good:#4fd69a;--bad:#ff7b87}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:820px;margin:auto;padding:20px 14px}
+h1{font-size:1.7rem;margin:0 0 4px}
+p{color:var(--mute);margin:0 0 14px}
+.in{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+label{font-weight:650;display:block}
+textarea{width:100%;height:190px;margin-top:6px;padding:10px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px}
+button{margin-top:10px;font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
+.totals{display:flex;flex-wrap:wrap;gap:8px 28px;margin:20px 0;padding:14px 0;border-block:2px solid var(--ink)}
+.totals b{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.wrap{overflow-x:auto;background:var(--card);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+.mine{color:var(--mine)}.good{color:var(--good)}.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>My buying list vs their selling list</h1>
+<p>One item per line, with the price at the end. Prices are per piece. Example: <code>Item A x3 - 150</code></p>
+<div class="in">
+<label>His/her selling list<textarea id="theirs" placeholder="Item A x3 - 150&#10;Item B ₱1,200&#10;Item C = 2.5k"></textarea></label>
+<label class="mine">My buying list<textarea id="mine" placeholder="Item A 130&#10;Item B 1,300&#10;Item C 2k"></textarea></label>
+</div>
+<div id="pic" hidden><label class="mine">Upload a photo of my buying list<br><input type="file" id="file" accept="image/*"></label><div id="status" role="status"></div></div>
+<button id="save">Save my buying list</button> <span id="saved" role="status"></span><br>
+<button id="clear">Clear selling list</button>
+<div class="totals" id="totals" aria-live="polite"></div>
+<div class="wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Selling (each)</th><th>My buying (each)</th><th>Profit / loss</th><th>Selling total</th><th>My buying total</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="note" style="margin-top:12px"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const peso=n=>'₱'+n.toLocaleString('en-PH',{maximumFractionDigits:2});
+const key=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+function parse(text){
+  const items=[],skipped=[];
+  for(const raw of text.split('\n')){
+    let s=raw.trim();
+    if(!s)continue;
+    s=s.replace(/^(?:[-•*]|\d+[.)])\s+/,'');
+    let qty=1;
+    const q=s.match(/(?:^|\s)(?:x\s?(\d+)|(\d+)\s?(?:x|pcs?))(?=\s|$|[-=:,)])/i);
+    if(q){qty=+(q[1]||q[2]);s=s.replace(q[0],' ')}
+    const all=[...s.matchAll(/(?:₱|\bphp|\bp(?=\s?\d))?\s?(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s?([km])(?![a-z]))?/gi)];
+    const m=all.pop();
+    if(!m){skipped.push(raw);continue}
+    const price=parseFloat(m[1].replace(/,/g,''))*({k:1e3,m:1e6}[(m[2]||'').toLowerCase()]||1);
+    const name=(s.slice(0,m.index)+' '+s.slice(m.index+m[0].length)).replace(/\b(each|isa|php)\b/gi,'').replace(/^[\s\-=:,|]+|[\s\-=:,|]+$/g,'').replace(/\s+/g,' ');
+    if(!key(name)){skipped.push(raw);continue}
+    items.push({name,qty,price});
+  }
+  return {items,skipped};
+}
+function cell(tr,text,cls){const td=tr.insertCell();td.textContent=text;if(cls)td.className=cls}
+function render(){
+  const a=parse($('theirs').value),b=parse($('mine').value);
+  const my=new Map(b.items.map(i=>[key(i.name),i.price]));
+  $('rows').textContent='';
+  let all=0,nila=0,ko=0,missing=0;
+  for(const i of a.items){
+    const tr=$('rows').insertRow(),p=my.get(key(i.name)),has=p!==undefined;
+    all+=i.price*i.qty;
+    if(has){nila+=i.price*i.qty;ko+=p*i.qty}else missing++;
+    const d=has?p-i.price:0;
+    cell(tr,i.name);cell(tr,i.qty);cell(tr,peso(i.price));
+    cell(tr,has?peso(p):'not set','mine');
+    cell(tr,!has?'':d<0?'loss '+peso(-d*i.qty):d>0?'profit '+peso(d*i.qty):'break-even',d<0?'bad':d>0?'good':'');
+    cell(tr,peso(i.price*i.qty));cell(tr,has?peso(p*i.qty):'','mine');
+  }
+  const t=$('totals');t.textContent='';
+  const add=(label,val,cls)=>{const d=document.createElement('div');d.textContent=label;const x=document.createElement('b');x.textContent=val;x.className=cls||'';d.append(x);t.append(d)};
+  add('Selling total (all items)',peso(all));
+  add(missing?'Selling (items on your list)':'Selling',peso(nila));
+  add('My buying',peso(ko),'mine');
+  const d=ko-nila;
+  add(d>0?'Your profit':d<0?'Your loss':'Break-even',peso(Math.abs(d)),d<0?'bad':d>0?'good':'');
+  const bad=a.skipped.concat(b.skipped);
+  $('note').textContent=(missing?'Items not on your buying list: '+missing+'. Add them to “My buying list” using the same names. ':'')+(bad.length?'Couldn’t read: '+bad.join(' | '):'');
+  try{localStorage.setItem('myPrices',$('mine').value)}catch(e){}
+}
+try{$('mine').value=localStorage.getItem('myPrices')||''}catch(e){}
+$('theirs').oninput=render;
+$('mine').oninput=()=>{$('saved').textContent='';render()};
+$('save').onclick=()=>{try{localStorage.setItem('myPrices',$('mine').value);$('saved').textContent='Saved on this browser. It will be here next time.'}catch(e){$('saved').textContent='This browser can’t save it. Keep a copy in your notes.'}};
+$('clear').onclick=()=>{$('theirs').value='';render()};
+render();
+(async()=>{
+  const sample=window.claude?await window.claude.use('sample'):null;
+  if(!sample)return;
+  const lim=await sample.limits().catch(()=>null);
+  if(!lim||!lim.images)return;
+  $('pic').hidden=false;
+  $('file').onchange=async()=>{
+    const f=$('file').files[0];
+    if(!f)return;
+    $('file').disabled=true;
+    $('status').textContent='Reading your photo…';
+    try{
+      const r=await sample('This photo is a buying price list. Write out each item on its own line as: name - price. Add x and the quantity after the name only if a quantity is shown (example: Item x3 - 150). The price is per piece. Copy names and numbers exactly. Write ? for a price you cannot read. Reply with only those lines. If there is no price list, reply NONE.',{images:f,cache:false});
+      const t=r.text.trim();
+      if(t==='NONE')$('status').textContent='No price list found in that photo.';
+      else{
+        $('mine').value=[$('mine').value.trim(),t].filter(Boolean).join('\n');
+        render();
+        $('status').textContent=(r.truncated?'The list was cut short; upload the rest as another photo. ':'')+'Added to “My buying list”. Please check the names and prices against your photo.';
+      }
+    }catch(e){$('status').textContent='Couldn’t read the photo. You can try again or type the list instead.'}
+    $('file').disabled=false;
+    $('file').value='';
+  };
+})();
+</script>
+</body>
+</html>
